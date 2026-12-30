@@ -1,4 +1,4 @@
-name: Build HorrorGame Android APK
+name: Build HorrorGame v3
 
 on:
   push:
@@ -52,6 +52,8 @@ jobs:
           f.write_text(f.read_text(encoding="utf-8").replace("super._gui_input(event)", "pass"), encoding="utf-8")
           t = f.read_text(encoding="utf-8").replace('String(key), null)', 'String(key), 0)').replace('"MoveJoystick", null)', '"MoveJoystick", 0)')
           f.write_text(t, encoding="utf-8")
+          # version mark shown at game start
+          sub("main.gd", 'player._show_hint("Левый джойстик', 'player._show_hint("ВЕРСИЯ 3   Левый джойстик')
           PY
 
       - name: Set up Java
@@ -92,12 +94,14 @@ jobs:
           export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
           mkdir -p "$PROJECT_DIR/build"
           "$HOME/godot" --headless --path "$PROJECT_DIR" --import
+          "$HOME/godot" --headless --path "$PROJECT_DIR" --quit-after 90 2>&1 | tee run.log
+          if grep -E "Parse Error|Failed to load script" run.log; then exit 1; fi
           "$HOME/godot" --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/HorrorGame.apk"
           test -s "$PROJECT_DIR/build/HorrorGame.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: HorrorGame-Android-APK
+          name: HorrorGame-v3
           path: ${{ env.PROJECT_DIR }}/build/HorrorGame.apk
           if-no-files-found: error
