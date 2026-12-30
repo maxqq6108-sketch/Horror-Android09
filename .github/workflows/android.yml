@@ -26,6 +26,34 @@ jobs:
           unzip -q game.zip -d project
           echo "PROJECT_DIR=$PWD/project/horror-game-0.1" >> "$GITHUB_ENV"
 
+      - name: Fix touch controls
+        run: |
+          python3 - "$PROJECT_DIR" <<'PY'
+          import re, sys, pathlib
+          d = pathlib.Path(sys.argv[1])
+          def sub(name, old, new):
+              f = d / name
+              t = f.read_text(encoding="utf-8")
+              assert old in t, (name, old)
+              f.write_text(t.replace(old, new, 1), encoding="utf-8")
+          u = "mobile_ui.gd"
+          sub(u, "\t\t\t\t\tif not layout_edit:\n", "\t\t\t\tif not layout_edit:\n")
+          # buttons must work with a second finger while the joystick is held
+          sub(u, "\t\tif not drag_enabled:\n\t\t\tsuper._gui_input(event)\n\t\t\treturn\n",
+                 "\t\tif not drag_enabled:\n\t\t\tif event is InputEventScreenTouch and event.index != 0:\n\t\t\t\tif event.pressed:\n\t\t\t\t\tbutton_down.emit()\n\t\t\t\t\tpressed.emit()\n\t\t\t\telse:\n\t\t\t\t\tbutton_up.emit()\n\t\t\t\taccept_event()\n\t\t\treturn\n")
+          # keep saved button positions while settings are being loaded
+          sub(u, "var _layout_edit := false\n", "var _layout_edit := false\nvar _loading := true\n")
+          sub(u, "func _save_settings() -> void:\n", "func _save_settings() -> void:\n\tif _loading:\n\t\treturn\n")
+          sub(u, "\tget_viewport().size_changed.connect(_layout)\n", "\t_loading = false\n\tget_viewport().size_changed.connect(_layout)\n")
+          # touches must not also act as a mouse in the 3D view
+          sub("player.gd", "func handle_input(event: InputEvent) -> void:\n", "func handle_input(event: InputEvent) -> void:\n\tif OS.has_feature(\"mobile\") and event is InputEventMouse:\n\t\treturn\n")
+          # Godot does not allow calling the built-in Button input handler
+          f = d / "mobile_ui.gd"
+          f.write_text(f.read_text(encoding="utf-8").replace("super._gui_input(event)", "pass"), encoding="utf-8")
+          t = f.read_text(encoding="utf-8").replace('String(key), null)', 'String(key), 0)').replace('"MoveJoystick", null)', '"MoveJoystick", 0)')
+          f.write_text(t, encoding="utf-8")
+          PY
+
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
