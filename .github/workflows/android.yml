@@ -1,100 +1,26 @@
-name: Build HorrorGame Android APK
-
-on:
-  push:
-    branches: [main]
-    paths:
-      - "game.zip.part*"
-      - ".github/workflows/android.yml"
-  workflow_dispatch:
-
-permissions:
-  contents: read
-
-jobs:
-  build-android:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          lfs: false
-
-      - name: Reassemble project archive
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          parts=(game.zip.part*)
-          if [ "${#parts[@]}" -ne 11 ]; then
-            echo "Expected 11 archive parts, found ${#parts[@]}"
-            exit 1
-          fi
-          cat "${parts[@]}" > game.zip
-          unzip -tq game.zip
-          mkdir project
-          unzip -q game.zip -d project
-          PROJECT_FILE="$(find project -name project.godot -type f -print -quit)"
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "project.godot not found in reconstructed archive"
-            exit 1
-          fi
-          echo "PROJECT_DIR=$(dirname "$PROJECT_FILE")" >> "$GITHUB_ENV"
-
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK components
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Download Godot 4.7 and Android export templates
-        run: |
-          set -euo pipefail
-          mkdir -p "$HOME/godot" "$HOME/.local/share/godot/export_templates/4.7.stable"
-          curl -fL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7-stable/Godot_v4.7-stable_linux.x86_64.zip" -o "$HOME/godot/godot.zip"
-          unzip -q "$HOME/godot/godot.zip" -d "$HOME/godot"
-          GODOT_BIN="$(find "$HOME/godot" -type f -name 'Godot_v4.7-stable_linux.x86_64' -print -quit)"
-          if [ -z "$GODOT_BIN" ]; then
-            echo "Godot 4.7 executable not found"
-            exit 1
-          fi
-          chmod +x "$GODOT_BIN"
-          echo "GODOT_BIN=$GODOT_BIN" >> "$GITHUB_ENV"
-          curl -fL --retry 3 "https://github.com/godotengine/godot/releases/download/4.7-stable/Godot_v4.7-stable_export_templates.tpz" -o "$HOME/godot/templates.tpz"
-          mkdir -p "$HOME/godot/templates"
-          unzip -q "$HOME/godot/templates.tpz" -d "$HOME/godot/templates"
-          cp -a "$HOME/godot/templates/templates/." "$HOME/.local/share/godot/export_templates/4.7.stable/"
-
-      - name: Configure Android paths and import project
-        run: |
-          mkdir -p "$HOME/.config/godot"
-          printf '[gd_resource]\n' > /dev/null
-          "$GODOT_BIN" --headless --editor --path "$PROJECT_DIR" --quit
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
-
-      - name: Export landscape Android APK
-        run: |
-          set -euo pipefail
-          mkdir -p "$PROJECT_DIR/build"
-          "$GODOT_BIN" --headless --path "$PROJECT_DIR" --export-debug "Android" "$PROJECT_DIR/build/HorrorGame.apk"
-          test -s "$PROJECT_DIR/build/HorrorGame.apk"
-          ls -lh "$PROJECT_DIR/build/HorrorGame.apk"
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_HOME }}
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_HOME }}
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: HorrorGame-Android-APK
-          path: ${{ env.PROJECT_DIR }}/build/HorrorGame.apk
-          if-no-files-found: error
-          retention-days: 14
+{
+ "name": "Build APK",
+ "on": {
+  "workflow_dispatch": {}
+ },
+ "jobs": {
+  "build": {
+   "runs-on": "ubuntu-latest",
+   "steps": [
+    {
+     "uses": "actions/checkout@v4"
+    },
+    {
+     "run": "#!/bin/bash\nset -e\nROOT=\"$PWD\"\nV=4.7-stable\nexport JAVA_HOME=\"$JAVA_HOME_17_X64\"\nexport PATH=\"$JAVA_HOME/bin:$PATH\"\nexport GODOT_ANDROID_KEYSTORE_DEBUG_PATH=/tmp/debug.keystore\nexport GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey\nexport GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android\n\ncat game.zip.part* > /tmp/game.zip\nunzip -q /tmp/game.zip -d /tmp/src\n\nURL=https://github.com/godotengine/godot/releases/download/$V\nwget -q $URL/Godot_v${V}_linux.x86_64.zip $URL/Godot_v${V}_export_templates.tpz\nunzip -q Godot_v${V}_linux.x86_64.zip\nmv Godot_v${V}_linux.x86_64 /tmp/godot\nT=$HOME/.local/share/godot/export_templates/4.7.stable\nmkdir -p $T\nunzip -q -j Godot_v${V}_export_templates.tpz -d $T\n\nkeytool -genkeypair -keystore /tmp/debug.keystore -storepass android -keypass android \\\n  -alias androiddebugkey -keyalg RSA -validity 10000 -dname \"CN=Android Debug\"\nmkdir -p $HOME/.config/godot\ncat > $HOME/.config/godot/editor_settings-4.7.tres <<CFG\n[gd_resource type=\"EditorSettings\" format=3]\n\n[resource]\nexport/android/android_sdk_path = \"$ANDROID_HOME\"\nexport/android/java_sdk_path = \"$JAVA_HOME\"\nCFG\nsed -i 's/^\\[rendering\\]$/[rendering]\\ntextures\\/vram_compression\\/import_etc2_astc=true/' /tmp/src/horror-game-0.1/project.godot\nsed -i 's/^window\\/handheld\\/orientation=1$/window\\/handheld\\/orientation=0/' /tmp/src/horror-game-0.1/project.godot\n\ncd /tmp/src/horror-game-0.1\nmkdir -p build\n/tmp/godot --headless --import\n/tmp/godot --headless --export-debug \"Android\" build/HorrorGame.apk\ntest -f build/HorrorGame.apk\ncp build/HorrorGame.apk \"$ROOT/\"\n"
+    },
+    {
+     "uses": "actions/upload-artifact@v4",
+     "with": {
+      "name": "HorrorGame-APK",
+      "path": "HorrorGame.apk"
+     }
+    }
+   ]
+  }
+ }
+}
